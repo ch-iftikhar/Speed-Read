@@ -29,6 +29,7 @@ class Config:
     center_vertical: bool = True        # Center text vertically
     show_progress_bar: bool = True      # Show progress bar
     show_context_preview: bool = False  # Show next few words
+    smooth_transitions: bool = True          # Show previous word dimmed
     context_preview_count: int = 3      # Number of preview words
     
     # Color scheme
@@ -51,6 +52,12 @@ class Config:
     preprocess_text: bool = True
     strip_punctuation: bool = False
     double_space_pause: bool = True
+    
+    # Variable timing
+    variable_timing: bool = True         # Enable per-word variable timing
+    timing_factor_min: float = 0.6       # Minimum multiplier (short words)
+    timing_factor_max: float = 2.0       # Maximum multiplier (long words)
+    timing_reference_len: float = 5.0    # Reference word length for scaling
     
     # GUI-specific
     use_gui: bool = False

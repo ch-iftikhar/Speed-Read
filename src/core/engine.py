@@ -28,6 +28,11 @@ class SpeedReadEngine:
         self.raw_text = self.filepath.read_text(encoding='utf-8', errors='replace')
         self.chunks = process_text(self.raw_text, config.display_mode, config)
         
+        # Pre-computed delay table with background analysis daemon
+        from .delay_table import DelayTable
+        self.delay_table = DelayTable(self.chunks, config)
+        self.delay_table.start()
+        
         # Restore progress
         saved = self.tracker.get_progress(str(self.filepath))
         if saved and config.save_progress:
@@ -55,10 +60,12 @@ class SpeedReadEngine:
     
     @property
     def delay(self) -> float:
-        """Calculate delay between chunks in seconds."""
+        """Get delay from pre-computed table. O(1), never blocks."""
         if self.config.wpm <= 0:
             return 1.0
-        return 60.0 / self.config.wpm
+        if not self.chunks or self.index >= len(self.chunks):
+            return 60.0 / self.config.wpm
+        return self.delay_table.get(self.index)
     
     @property
     def progress_pct(self) -> float:
@@ -159,10 +166,14 @@ class SpeedReadEngine:
         elif cmd == 'speed_up':
             self.config.wpm = min(self.config.wpm_max, 
                                   self.config.wpm + self.config.wpm_step)
+            if hasattr(self, 'delay_table'):
+                self.delay_table.invalidate()
         
         elif cmd == 'speed_down':
             self.config.wpm = max(self.config.wpm_min, 
                                   self.config.wpm - self.config.wpm_step)
+            if hasattr(self, 'delay_table'):
+                self.delay_table.invalidate()
         
         elif cmd == 'cycle_mode':
             self.cycle_mode()
@@ -174,6 +185,8 @@ class SpeedReadEngine:
             try:
                 preset = int(cmd.split('_')[1])
                 self.config.wpm = 200 + preset * 100
+                if hasattr(self, 'delay_table'):
+                    self.delay_table.invalidate()
             except (IndexError, ValueError):
                 pass
         
@@ -186,10 +199,13 @@ class SpeedReadEngine:
             current_time >= self.pause_until and
             current_time - self.last_advance >= self.delay):
             
+            # Cache current delay before advancing index
+            current_delay = self.delay
+            
             if self.index < len(self.chunks) - 1:
                 chunk = self.get_current_chunk()
                 if self._should_pause_for_boundary(chunk):
-                    self.pause_until = current_time + (self.delay * 1.5)
+                    self.pause_until = current_time + (current_delay * 1.5)
                 self.index += 1
                 self.last_advance = current_time
             elif self.index >= len(self.chunks) - 1:
@@ -201,5 +217,7 @@ class SpeedReadEngine:
     
     def _save_progress(self):
         """Save current progress."""
+        if hasattr(self, 'delay_table'):
+            self.delay_table.stop()
         if self.config.save_progress and self.index > 0:
             self.tracker.save(str(self.filepath), self.index, self.config.wpm)

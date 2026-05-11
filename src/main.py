@@ -42,6 +42,10 @@ def parse_args():
                        help='Use GUI (Tkinter) mode')
     parser.add_argument('--fullscreen', action='store_true',
                        help='Fullscreen mode (GUI only)')
+    parser.add_argument('--fixed-timing', action='store_true',
+                       help='Use fixed timing (disable variable word timing)')
+    parser.add_argument('--no-smooth', action='store_true',
+                       help='Disable smooth word transitions')
     
     return parser.parse_args()
 
@@ -138,6 +142,14 @@ def main():
     # Handle --no-save flag
     if args.no_save:
         config.save_progress = False
+    
+    # Handle --fixed-timing flag
+    if args.fixed_timing:
+        config.variable_timing = False
+    
+    # Handle --no-smooth flag
+    if args.no_smooth:
+        config.smooth_transitions = False
     
     if args.gui:
         config.use_gui = True

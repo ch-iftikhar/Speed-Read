@@ -15,6 +15,7 @@ class CursesRenderer:
         self.config = config
         self.stdscr = None
         self.colors = None
+        self._last_chunk = ""
         
         # Color attributes (set after init)
         self.color_word = 0
@@ -34,6 +35,8 @@ class CursesRenderer:
         self.color_word = self.colors.get_pair(self.config.color_word)
         self.color_focus = self.colors.get_pair(self.config.color_focus)
         self.color_preview = self.colors.get_pair(self.config.color_preview)
+        self.color_dim = self.colors.get_pair('dark_gray')
+        self.color_ghost = self.colors.get_pair('black')  # Extra dim for neighbors
         self.color_progress = self.colors.get_pair(self.config.color_progress)
         self.color_status = self.colors.get_pair(
             self.config.color_status_fg,
@@ -70,40 +73,89 @@ class CursesRenderer:
         self.stdscr.refresh()
     
     def _draw_chunk(self, chunk: str, height: int, width: int, engine) -> None:
-        """Draw the current text chunk with focus highlighting."""
-        display_text = chunk
-        scale = self.config.text_scale
-        
-        # Apply text scaling
-        if scale > 1.0:
-            scaled_words = []
-            for word in display_text.split():
-                scaled_chars = ''.join(c * int(scale) for c in word)
-                scaled_words.append(scaled_chars)
-            display_text = ' '.join(scaled_words)
-        
-        # Center position
+        """Draw 3-word layout. CENTER WORD LOCKED, neighbors float around it."""
         y = height // 2 if self.config.center_vertical else height // 3
-        x = max(0, (width - len(display_text)) // 2)
         
-        if self.config.focus_marker and display_text:
-            first_word = display_text.split()[0] if display_text.split() else display_text
-            fixation_idx = engine.get_fixation(first_word)
-            abs_fix_x = x + fixation_idx
-            
-            try:
-                self.stdscr.addstr(y, x, display_text[:fixation_idx], self.color_word)
-                self.stdscr.addstr(y, abs_fix_x, display_text[fixation_idx],
+        if not chunk:
+            return
+        
+        words = chunk.split()
+        current = words[0] if words else chunk
+        gap = "   "
+        
+        # Get neighbors
+        prev_word = ""
+        next_word = ""
+        if self.config.smooth_transitions:
+            chunks = engine.chunks
+            idx = engine.index
+            if idx > 0:
+                pc = chunks[idx - 1]
+                prev_word = pc.split()[0] if pc.split() else pc
+            if idx < len(chunks) - 1:
+                nc = chunks[idx + 1]
+                next_word = nc.split()[0] if nc.split() else nc
+        
+        # Apply scaling
+        scale = self.config.text_scale
+        if scale > 1.0:
+            prev_word = ''.join(c * int(scale) for c in prev_word) if prev_word else ""
+            current = ''.join(c * int(scale) for c in current)
+            next_word = ''.join(c * int(scale) for c in next_word) if next_word else ""
+        
+        # ═════════════════════════════════════════
+        # CRITICAL: Center of CURRENT word is locked at screen center
+        # Neighbors float at fixed offsets from center
+        # ═════════════════════════════════════════
+        
+        center_x = width // 2
+        current_half = len(current) // 2
+        current_start_x = center_x - current_half  # Current word starts here
+        
+        # Draw previous word (positioned left of current with gap)
+        if prev_word:
+            prev_end_x = current_start_x - len(gap)
+            prev_start_x = prev_end_x - len(prev_word)
+            if prev_end_x > 0:
+                if prev_start_x < 0:
+                    visible_part = prev_word[-prev_end_x:]
+                    try:
+                        self.stdscr.addstr(y, 0, visible_part, self.color_ghost)
+                    except curses.error:
+                        pass
+                else:
+                    try:
+                        self.stdscr.addstr(y, prev_start_x, prev_word, self.color_ghost)
+                    except curses.error:
+                        pass
+        
+        # Draw current word (ALWAYS at fixed center position)
+        try:
+            if self.config.focus_marker and len(current) > 1:
+                fix_idx = engine.get_fixation(current)
+                # Before focus
+                self.stdscr.addstr(y, current_start_x, current[:fix_idx], self.color_word)
+                # Focus character
+                self.stdscr.addstr(y, current_start_x + fix_idx, current[fix_idx],
                                  self.color_focus | curses.A_BOLD)
-                self.stdscr.addstr(y, abs_fix_x + 1, display_text[fixation_idx + 1:],
-                                 self.color_word)
-            except curses.error:
-                pass
-        else:
-            try:
-                self.stdscr.addstr(y, x, display_text, self.color_word)
-            except curses.error:
-                pass
+                # After focus
+                self.stdscr.addstr(y, current_start_x + fix_idx + 1, 
+                                 current[fix_idx + 1:], self.color_word)
+            else:
+                self.stdscr.addstr(y, current_start_x, current, self.color_word)
+        except curses.error:
+            pass
+        
+        # Draw next word (positioned right of current with gap)
+        if next_word:
+            next_start_x = current_start_x + len(current) + len(gap)
+            if next_start_x < width:
+                visible_chars = width - next_start_x
+                visible_part = next_word[:visible_chars]
+                try:
+                    self.stdscr.addstr(y, next_start_x, visible_part, self.color_ghost)
+                except curses.error:
+                    pass
     
     def _draw_preview(self, next_chunks: List[str], height: int, width: int) -> None:
         """Draw preview of upcoming text."""
